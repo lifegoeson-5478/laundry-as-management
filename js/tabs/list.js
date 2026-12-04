@@ -59,10 +59,12 @@ async function downloadAsExcel_(items) {
     return [r.회원카드 || '', r.브랜드 || '', r.바코드번호 || '', r.품목 || '', store, floor, r.손상부위 || '', r.요청건관련메모 || ''];
   });
 
-  const font = { name: '맑은 고딕', size: 11 };
+  const font = { name: '맑은 고딕', size: 11, color: { argb: 'FF000000' } };
   const bold = { ...font, bold: true };
   const solid = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
   const blueLine = { style: 'thin', color: { argb: 'FF83CCEB' } };
+  // 표가 B열부터 시작 (A열은 좁은 여백)
+  const fillFromB = (row, values) => values.forEach((v, i) => { row.getCell(2 + i).value = v; });
   const book = new ExcelJS.Workbook();
 
   // 요약: 피벗표처럼 B3부터, 눈금선 없음, 머리·합계 줄 하늘색
@@ -78,18 +80,18 @@ async function downloadAsExcel_(items) {
   const keys = [...counts.keys()].map((k) => JSON.parse(k)).sort((a, b) => byText(a[0], b[0]) || byText(a[1], b[1]));
   let rowNo = 3;
   const head = summary.getRow(rowNo++);
-  head.values = [, '백화점', '브랜드', '층수', '개수 : 바코드'];
+  fillFromB(head, ['백화점', '브랜드', '층수', '개수 : 바코드']);
   keys.forEach((k, i) => {
     const newStore = i === 0 || keys[i - 1][0] !== k[0];
     const row = summary.getRow(rowNo++);
-    row.values = [, newStore ? k[0] : '', k[1], k[2], counts.get(JSON.stringify(k))];
+    fillFromB(row, [newStore ? k[0] : '', k[1], k[2], counts.get(JSON.stringify(k))]);
     row.font = font;
     row.getCell(2).font = bold;
     row.getCell(3).font = bold;
     if (newStore) [2, 3, 4, 5].forEach((c) => { row.getCell(c).border = { top: blueLine }; });
   });
   const total = summary.getRow(rowNo);
-  total.values = [, '총합계', '', '', rows.length];
+  fillFromB(total, ['총합계', '', '', rows.length]);
   [head, total].forEach((row) => {
     [2, 3, 4, 5].forEach((c) => {
       const cell = row.getCell(c);
@@ -103,19 +105,25 @@ async function downloadAsExcel_(items) {
   const detail = book.addWorksheet('상세');
   detail.columns = [1.9, 16.6, 28.3, 30.1, 13.7, 31.3, 6, 59.8, 54.1].map((width) => ({ width }));
   const detailHead = detail.getRow(2);
-  detailHead.values = [, '회원카드', '브랜드', '바코드', '품목', '백화점', '층수', '손상 부위', '특이사항'];
+  fillFromB(detailHead, ['회원카드', '브랜드', '바코드', '품목', '백화점', '층수', '손상 부위', '특이사항']);
   for (let c = 2; c <= 9; c++) {
     const cell = detailHead.getCell(c);
     cell.font = bold;
     cell.fill = solid('FFD9D9D9');
     cell.alignment = { horizontal: 'center', vertical: 'middle' };
   }
-  rows.forEach((values, i) => {
+  // 특이사항 있는 건은 아래로 모아 노란색, 그중 '불가'가 들어간 건은 분홍색 (기존 양식과 같게)
+  const detailRows = rows.filter((r) => !r[7]).concat(rows.filter((r) => r[7]));
+  detailRows.forEach((values, i) => {
     const row = detail.getRow(3 + i);
-    row.values = [, ...values];
+    fillFromB(row, [...values]);
     row.font = font;
     row.alignment = { vertical: 'middle' };
     row.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
+    if (values[7]) {
+      const fill = solid(values[7].includes('불가') ? 'FFFBE2D5' : 'FFFFFF00');
+      for (let c = 2; c <= 9; c++) row.getCell(c).fill = fill;
+    }
   });
   detail.autoFilter = { from: 'B2', to: 'I2' };
 
