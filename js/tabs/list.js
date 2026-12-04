@@ -37,55 +37,94 @@ function splitStoreFloor_(location) {
   return m ? [m[1] || '-', m[2]] : [text || '-', '-'];
 }
 
-function loadSheetJs_() {
-  if (window.XLSX) return Promise.resolve();
+function loadExcelJs_() {
+  if (window.ExcelJS) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    script.src = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
     script.onload = resolve;
     script.onerror = () => reject(new Error('엑셀 기능을 불러오지 못했습니다. 네트워크를 확인해주세요.'));
     document.head.appendChild(script);
   });
 }
 
+// 브랜드 AS 접수 내역 엑셀 (기존 수작업 양식과 같은 모양)
 // 시트 1 '요약': 백화점 → 브랜드 → 층수별 개수, 시트 2 '상세': 한 건씩
 async function downloadAsExcel_(items) {
   if (!items.length) return showAlert('내려받을 항목이 없습니다.');
-  try { await loadSheetJs_(); } catch (err) { return showAlert(err.message); }
+  try { await loadExcelJs_(); } catch (err) { return showAlert(err.message); }
 
   const rows = items.map((r) => {
     const [store, floor] = splitStoreFloor_(r.매장위치);
-    return {
-      회원카드: r.회원카드 || '', 브랜드: r.브랜드 || '', 바코드: r.바코드번호 || '', 품목: r.품목 || '',
-      백화점: store, 층수: floor, '손상 부위': r.손상부위 || '', 특이사항: r.요청건관련메모 || ''
-    };
+    return [r.회원카드 || '', r.브랜드 || '', r.바코드번호 || '', r.품목 || '', store, floor, r.손상부위 || '', r.요청건관련메모 || ''];
   });
 
+  const font = { name: '맑은 고딕', size: 11 };
+  const bold = { ...font, bold: true };
+  const solid = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+  const blueLine = { style: 'thin', color: { argb: 'FF83CCEB' } };
+  const book = new ExcelJS.Workbook();
+
+  // 요약: 피벗표처럼 B3부터, 눈금선 없음, 머리·합계 줄 하늘색
+  const summary = book.addWorksheet('요약', { views: [{ showGridLines: false }] });
+  summary.columns = [{ width: 2.2 }, { width: 35 }, { width: 33 }, { width: 8.2 }, { width: 13 }];
   const counts = new Map();
   rows.forEach((r) => {
-    const key = JSON.stringify([r.백화점, r.브랜드, r.층수]);
+    const key = JSON.stringify([r[4], r[1], r[5]]);
     counts.set(key, (counts.get(key) || 0) + 1);
   });
-  const keys = [...counts.keys()].map((k) => JSON.parse(k))
-    .sort((a, b) => a[0].localeCompare(b[0], 'ko') || a[1].localeCompare(b[1], 'ko'));
-  const summary = [['백화점', '브랜드', '층수', '개수']];
+  // 엑셀 피벗과 같은 순서: 영문·숫자 먼저, 그다음 한글
+  const byText = (a, b) => a.localeCompare(b, 'en');
+  const keys = [...counts.keys()].map((k) => JSON.parse(k)).sort((a, b) => byText(a[0], b[0]) || byText(a[1], b[1]));
+  let rowNo = 3;
+  const head = summary.getRow(rowNo++);
+  head.values = [, '백화점', '브랜드', '층수', '개수 : 바코드'];
   keys.forEach((k, i) => {
-    const sameStore = i > 0 && keys[i - 1][0] === k[0];
-    summary.push([sameStore ? '' : k[0], k[1], k[2], counts.get(JSON.stringify(k))]);
+    const newStore = i === 0 || keys[i - 1][0] !== k[0];
+    const row = summary.getRow(rowNo++);
+    row.values = [, newStore ? k[0] : '', k[1], k[2], counts.get(JSON.stringify(k))];
+    row.font = font;
+    row.getCell(2).font = bold;
+    row.getCell(3).font = bold;
+    if (newStore) [2, 3, 4, 5].forEach((c) => { row.getCell(c).border = { top: blueLine }; });
   });
-  summary.push(['총합계', '', '', rows.length]);
+  const total = summary.getRow(rowNo);
+  total.values = [, '총합계', '', '', rows.length];
+  [head, total].forEach((row) => {
+    [2, 3, 4, 5].forEach((c) => {
+      const cell = row.getCell(c);
+      cell.font = bold;
+      cell.fill = solid('FFC0E6F5');
+      cell.border = row === head ? { bottom: blueLine } : { top: { style: 'double', color: { argb: 'FF83CCEB' } } };
+    });
+  });
 
-  const summarySheet = XLSX.utils.aoa_to_sheet(summary);
-  summarySheet['!cols'] = [{ wch: 30 }, { wch: 28 }, { wch: 8 }, { wch: 8 }];
-  const detailSheet = XLSX.utils.json_to_sheet(rows);
-  detailSheet['!cols'] = [{ wch: 14 }, { wch: 24 }, { wch: 24 }, { wch: 14 }, { wch: 26 }, { wch: 8 }, { wch: 50 }, { wch: 40 }];
-  detailSheet['!autofilter'] = { ref: detailSheet['!ref'] };
+  // 상세: B2부터, 머리줄 회색·굵게·가운데, 필터
+  const detail = book.addWorksheet('상세');
+  detail.columns = [1.9, 16.6, 28.3, 30.1, 13.7, 31.3, 6, 59.8, 54.1].map((width) => ({ width }));
+  const detailHead = detail.getRow(2);
+  detailHead.values = [, '회원카드', '브랜드', '바코드', '품목', '백화점', '층수', '손상 부위', '특이사항'];
+  for (let c = 2; c <= 9; c++) {
+    const cell = detailHead.getCell(c);
+    cell.font = bold;
+    cell.fill = solid('FFD9D9D9');
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+  }
+  rows.forEach((values, i) => {
+    const row = detail.getRow(3 + i);
+    row.values = [, ...values];
+    row.font = font;
+    row.alignment = { vertical: 'middle' };
+    row.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
+  });
+  detail.autoFilter = { from: 'B2', to: 'I2' };
 
-  const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, summarySheet, '요약');
-  XLSX.utils.book_append_sheet(book, detailSheet, '상세');
-  const today = new Date().toLocaleDateString('sv-SE').replace(/-/g, '');
-  XLSX.writeFile(book, `${today}_브랜드 AS 접수 내역.xlsx`);
+  const buffer = await book.xlsx.writeBuffer();
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  link.download = new Date().toLocaleDateString('sv-SE').replace(/-/g, '') + '_브랜드 AS 접수 내역.xlsx';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 function ensureStatusPortal_() {
