@@ -139,6 +139,11 @@ async function downloadAsExcel_(items) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+// 접수증 사진이 등록된 건 표시 (목록 표·카드)
+function receiptBadge(item) {
+  return item.접수증링크 ? '<span class="receipt-badge" title="접수증 사진 등록됨">접수증</span>' : '';
+}
+
 function ensureStatusPortal_() {
   let portal = document.getElementById('status-dropdown-portal');
   if (!portal) {
@@ -258,7 +263,7 @@ async function renderListTab(container, params) {
         <input type="checkbox" class="row-select-checkbox" data-id="${escapeHtml(item.id)}" ${selectedIds.has(item.id) ? 'checked' : ''} aria-label="선택">
         <div class="list-card-main">
           <div class="list-card-top">
-            <strong>${escapeHtml(item.회원카드)}</strong>
+            <span><strong>${escapeHtml(item.회원카드)}</strong>${receiptBadge(item)}</span>
             <button type="button" class="status-chip-trigger ${statusChipClass(item.상태)}" style="${statusChipStyle(item.상태)}" data-id="${escapeHtml(item.id)}">${escapeHtml(item.상태)}</button>
           </div>
           <div class="list-card-sub">${join(item.브랜드, item.품목, item.바코드번호)}</div>
@@ -274,7 +279,7 @@ async function renderListTab(container, params) {
         <td data-label="순번">${rowNumber.get(item.id)}</td>
         <td data-label="고객분류">${escapeHtml(item.고객분류)}</td>
         <td data-label="휴대폰번호">${escapeHtml(item.회원연락처)}</td>
-        <td data-label="회원카드">${escapeHtml(item.회원카드)}</td>
+        <td data-label="회원카드">${escapeHtml(item.회원카드)}${receiptBadge(item)}</td>
         <td data-label="바코드번호">${escapeHtml(item.바코드번호)}</td>
         <td data-label="브랜드">${escapeHtml(item.브랜드)}</td>
         <td data-label="품목">${escapeHtml(item.품목)}</td>
@@ -542,6 +547,7 @@ async function renderListTab(container, params) {
 
   function renderDetailBody(item) {
     return `
+      ${item.접수증링크 ? `<a class="receipt-badge receipt-badge-lg" href="${escapeHtml(item.접수증링크)}" target="_blank" rel="noopener noreferrer">접수증 등록됨 · 사진 보기</a>` : ''}
       <div class="detail-grid">
         ${detailRow('브랜드', escapeHtml(item.브랜드))}
         ${detailRow('품목', escapeHtml(item.품목))}
@@ -564,7 +570,7 @@ async function renderListTab(container, params) {
       ${detailRow('손상부위', escapeHtml(item.손상부위))}
       ${detailRow('요청건관련메모', escapeHtml(item.요청건관련메모))}
       ${detailRow('현장메모', escapeHtml(item.현장메모 || '(없음)'))}
-      ${detailRow('접수증', `${item.접수증링크 ? `<a href="${escapeHtml(item.접수증링크)}" target="_blank" rel="noopener noreferrer">사진 보기</a> · ` : ''}<label class="receipt-upload-label">${item.접수증링크 ? '다시 올리기' : '사진 올리기'}<input type="file" id="receipt-file-input" accept="image/*" hidden></label>`)}
+      ${detailRow('접수증', `${item.접수증링크 ? `<a href="${escapeHtml(item.접수증링크)}" target="_blank" rel="noopener noreferrer">사진 보기</a> · ` : ''}<label class="receipt-upload-label">${item.접수증링크 ? '다시 올리기' : '사진 올리기'}<input type="file" id="receipt-file-input" accept="image/*" hidden></label>${item.접수증링크 ? ' · <button type="button" class="receipt-upload-label" id="receipt-delete-btn">삭제</button>' : ''}`)}
       ${detailRow('상태 변경 이력', '<div id="status-history-body">불러오는 중...</div>')}
       <button type="button" class="btn-outline-block" id="list-edit-btn">수정</button>
     `;
@@ -621,6 +627,21 @@ async function renderListTab(container, params) {
         if (result.ok) item.접수증링크 = result.link;
         else await showAlert('접수증 업로드 실패: ' + result.error);
         showView();
+        draw();
+      });
+      const deleteBtn = modal.querySelector('#receipt-delete-btn');
+      if (deleteBtn) deleteBtn.addEventListener('click', async () => {
+        if (!(await showConfirm('접수증 사진을 삭제할까요? 드라이브 사진은 휴지통으로 옮겨져요.'))) return;
+        deleteBtn.textContent = '삭제 중...';
+        const result = await deleteReceiptPhoto(item);
+        if (result.ok) {
+          item.접수증링크 = '';
+          if (result.note) await showAlert(result.note);
+        } else {
+          await showAlert('접수증 삭제 실패: ' + result.error);
+        }
+        showView();
+        draw();
       });
     }
 

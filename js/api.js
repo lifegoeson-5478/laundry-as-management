@@ -35,7 +35,7 @@ let driveToken_ = { value: '', exp: 0 };
 // 드라이브 권한 토큰 (1시간). 없으면 확인창을 띄움: 팝업은 클릭 직후에만 열리므로 확인 버튼 클릭에 붙여서 요청
 async function getDriveToken_() {
   if (driveToken_.exp > Date.now() + 60000) return driveToken_.value;
-  if (!(await showConfirm('접수증을 올리려면 구글 드라이브 연결이 필요해요. 연결할까요?'))) {
+  if (!(await showConfirm('접수증 사진을 다루려면 구글 드라이브 연결이 필요해요. 연결할까요?'))) {
     throw new Error('드라이브 연결을 취소했습니다.');
   }
   return new Promise((resolve, reject) => {
@@ -66,9 +66,12 @@ async function uploadReceiptPhoto(item, file) {
     canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
 
-    // 파일 이름: 접수일_회원카드_바코드.jpg (드라이브에서 찾기 쉽게)
-    const date = String(item.접수일시 || new Date().toISOString()).slice(0, 10).replace(/-/g, '');
-    const name = [date, item.회원카드, item.바코드번호].filter(Boolean).join('_').replace(/[\\/:*?"<>|]/g, '') + '.jpg';
+    // 파일 이름: 촬영일_회원카드_브랜드_품목_바코드.jpg (드라이브에서 찾기 쉽게)
+    // 촬영일은 사진 파일의 날짜(휴대폰 사진은 찍은 날)
+    const shotDate = new Date(file.lastModified || Date.now()).toLocaleDateString('sv-SE').replace(/-/g, '');
+    const name = [shotDate, item.회원카드, item.브랜드, item.품목, item.바코드번호]
+      .map((part) => String(part || '').trim()).filter(Boolean)
+      .join('_').replace(/[\\/:*?"<>|]/g, '') + '.jpg';
     const body = new FormData();
     body.append('metadata', new Blob([JSON.stringify({ name: name, parents: [RECEIPT_FOLDER_ID] })], { type: 'application/json' }));
     body.append('file', jpeg);
@@ -82,6 +85,32 @@ async function uploadReceiptPhoto(item, file) {
     }
     const saved = await callApi('updateAS', { id: item.id, form: { 접수증링크: uploaded.webViewLink } });
     return saved.ok ? { ok: true, link: uploaded.webViewLink } : saved;
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+// 접수증 사진 삭제: 드라이브 사진은 휴지통으로(30일 안에 되살릴 수 있음), 접수건의 링크는 비움
+async function deleteReceiptPhoto(item) {
+  try {
+    const fileId = (String(item.접수증링크 || '').match(/\/d\/([^/?]+)/) || [])[1];
+    let note = '';
+    if (fileId) {
+      const token = await getDriveToken_();
+      const res = await fetch('https://www.googleapis.com/drive/v3/files/' + fileId + '?supportsAllDrives=true', {
+        method: 'PATCH',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trashed: true })
+      });
+      if (res.status === 401) {
+        driveToken_.exp = 0;
+        return { ok: false, error: '드라이브 연결이 만료되었습니다. 다시 눌러주세요.' };
+      }
+      // 이미 지워졌으면(404) 그냥 링크만 지움. 남의 사진이라 못 지우면(403) 링크만 지우고 알려줌
+      if (!res.ok && res.status !== 404) note = '드라이브 사진은 올린 사람만 지울 수 있어서, 사이트의 링크만 지웠습니다.';
+    }
+    const saved = await callApi('updateAS', { id: item.id, form: { 접수증링크: '' } });
+    return saved.ok ? { ok: true, note: note } : saved;
   } catch (err) {
     return { ok: false, error: err.message };
   }
