@@ -43,6 +43,7 @@ function renderIntakeTab(container) {
           <label>브랜드AS동의일<input type="date" name="브랜드AS동의일"></label>
         </div>
         <label>요청건관련메모<textarea name="요청건관련메모" placeholder="예: 출고전 꼭 확인 받고 출고 해주세요"></textarea></label>
+        <label>접수증 사진 (선택)<input type="file" name="접수증" accept="image/*"></label>
       </div>
 
       <div class="wizard-actions">
@@ -96,6 +97,8 @@ function renderIntakeTab(container) {
     const formData = new FormData(form);
     const record = {};
     formData.forEach((value, key) => { record[key] = value; });
+    const receiptFile = record.접수증 && record.접수증.size ? record.접수증 : null;
+    delete record.접수증;
 
     const dupCheck = await callApi('checkDuplicateAS', {
       회원카드: record.회원카드,
@@ -108,6 +111,10 @@ function renderIntakeTab(container) {
 
     const result = await callApi('submitAS', { form: record });
     if (result.ok) {
+      if (receiptFile) {
+        const upload = await uploadReceiptPhoto(result.record, receiptFile);
+        if (!upload.ok) await showAlert('접수는 되었지만 접수증 사진을 올리지 못했습니다. 목록에서 다시 올려주세요. (' + upload.error + ')');
+      }
       await showAlert('접수되었습니다.');
       form.reset();
     } else {

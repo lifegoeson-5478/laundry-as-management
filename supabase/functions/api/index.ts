@@ -19,7 +19,7 @@ const AS_REQUIRED_FIELDS = [
   '브랜드', '품목', '품번', '생산연도', '사이즈', '색상',
   '매장위치', '브랜드AS동의일', '손상부위'
 ];
-const AS_EDITABLE_FIELDS = [...AS_REQUIRED_FIELDS, '요청건관련메모', '런드리고배송완료처리'];
+const AS_EDITABLE_FIELDS = [...AS_REQUIRED_FIELDS, '요청건관련메모', '런드리고배송완료처리', '접수증링크'];
 const STAFF_EDITABLE_FIELDS = ['이름', '역할', '활성여부'];
 const FIELD_STATUS_MAP: Record<string, string> = {
   'AS불가': 'AS 불가',

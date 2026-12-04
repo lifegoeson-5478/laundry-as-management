@@ -506,3 +506,4 @@ button.btn-outline-block:hover { border-color: var(--text-faint); color: var(--t
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+.receipt-upload-label { display: inline; cursor: pointer; text-decoration: underline; color: var(--text-muted); }

@@ -24,7 +24,8 @@ create table "AS접수" (
   "상태" text default '',
   "현장메모" text default '',
   "수선비" integer,                -- 원 단위, 비어 있으면 아직 모름
-  "수선비입력일시" timestamptz     -- 대시보드 '이번 달 수선비' 기준
+  "수선비입력일시" timestamptz,    -- 대시보드 '이번 달 수선비' 기준
+  "접수증링크" text default ''      -- 구글 드라이브 접수증 사진 링크
 );
 create index on "AS접수" ("접수일시");
 create index on "AS접수" ("회원카드", "바코드번호");
@@ -60,3 +61,6 @@ alter table "상태변경이력" enable row level security;
 alter table "상태값" enable row level security;
 
 -- 6개월 지난 접수건 삭제는 자동(pg_cron) 대신 어드민 → 데이터 정리 버튼으로 한다.
+
+-- 이미 만든 DB에 접수증 링크 칸 추가 (한 번만 실행)
+-- alter table "AS접수" add column if not exists "접수증링크" text default '';

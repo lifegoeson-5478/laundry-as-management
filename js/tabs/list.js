@@ -56,7 +56,7 @@ async function downloadAsExcel_(items) {
 
   const rows = items.map((r) => {
     const [store, floor] = splitStoreFloor_(r.매장위치);
-    return [r.회원카드 || '', r.브랜드 || '', r.바코드번호 || '', r.품목 || '', store, floor, r.손상부위 || '', r.요청건관련메모 || ''];
+    return [r.회원카드 || '', r.브랜드 || '', r.바코드번호 || '', r.품목 || '', store, floor, r.손상부위 || '', r.요청건관련메모 || '', r.접수증링크 || ''];
   });
 
   const font = { name: '맑은 고딕', size: 11, color: { argb: 'FF000000' } };
@@ -103,10 +103,10 @@ async function downloadAsExcel_(items) {
 
   // 상세: B2부터, 머리줄 회색·굵게·가운데, 필터
   const detail = book.addWorksheet('상세');
-  detail.columns = [1.9, 16.6, 28.3, 30.1, 13.7, 31.3, 6, 59.8, 54.1].map((width) => ({ width }));
+  detail.columns = [1.9, 16.6, 28.3, 30.1, 13.7, 31.3, 6, 59.8, 54.1, 12].map((width) => ({ width }));
   const detailHead = detail.getRow(2);
-  fillFromB(detailHead, ['회원카드', '브랜드', '바코드', '품목', '백화점', '층수', '손상 부위', '특이사항']);
-  for (let c = 2; c <= 9; c++) {
+  fillFromB(detailHead, ['회원카드', '브랜드', '바코드', '품목', '백화점', '층수', '손상 부위', '특이사항', '접수증']);
+  for (let c = 2; c <= 10; c++) {
     const cell = detailHead.getCell(c);
     cell.font = bold;
     cell.fill = solid('FFD9D9D9');
@@ -116,16 +116,20 @@ async function downloadAsExcel_(items) {
   const detailRows = rows.filter((r) => !r[7]).concat(rows.filter((r) => r[7]));
   detailRows.forEach((values, i) => {
     const row = detail.getRow(3 + i);
-    fillFromB(row, [...values]);
+    fillFromB(row, values.slice(0, 8));
     row.font = font;
+    if (values[8]) {
+      row.getCell(10).value = { text: '사진 보기', hyperlink: values[8] };
+      row.getCell(10).font = { ...font, color: { argb: 'FF0563C1' }, underline: true };
+    }
     row.alignment = { vertical: 'middle' };
     row.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
     if (values[7]) {
       const fill = solid(values[7].includes('불가') ? 'FFFBE2D5' : 'FFFFFF00');
-      for (let c = 2; c <= 9; c++) row.getCell(c).fill = fill;
+      for (let c = 2; c <= 10; c++) row.getCell(c).fill = fill;
     }
   });
-  detail.autoFilter = { from: 'B2', to: 'I2' };
+  detail.autoFilter = { from: 'B2', to: 'J2' };
 
   const buffer = await book.xlsx.writeBuffer();
   const link = document.createElement('a');
@@ -560,6 +564,7 @@ async function renderListTab(container, params) {
       ${detailRow('손상부위', escapeHtml(item.손상부위))}
       ${detailRow('요청건관련메모', escapeHtml(item.요청건관련메모))}
       ${detailRow('현장메모', escapeHtml(item.현장메모 || '(없음)'))}
+      ${detailRow('접수증', `${item.접수증링크 ? `<a href="${escapeHtml(item.접수증링크)}" target="_blank" rel="noopener noreferrer">사진 보기</a> · ` : ''}<label class="receipt-upload-label">${item.접수증링크 ? '다시 올리기' : '사진 올리기'}<input type="file" id="receipt-file-input" accept="image/*" hidden></label>`)}
       ${detailRow('상태 변경 이력', '<div id="status-history-body">불러오는 중...</div>')}
       <button type="button" class="btn-outline-block" id="list-edit-btn">수정</button>
     `;
@@ -598,12 +603,25 @@ async function renderListTab(container, params) {
     if (!item) return;
 
     const modal = openDetailModal(`${item.바코드번호} 접수 상세`, renderDetailBody(item));
-    loadStatusHistory_(id);
+    wireView();
 
     function showView() {
       modal.querySelector('.modal-body').innerHTML = renderDetailBody(item);
+      wireView();
+    }
+
+    function wireView() {
       modal.querySelector('#list-edit-btn').addEventListener('click', showEdit);
       loadStatusHistory_(id);
+      modal.querySelector('#receipt-file-input').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        e.target.closest('label').textContent = '올리는 중...';
+        const result = await uploadReceiptPhoto(item, file);
+        if (result.ok) item.접수증링크 = result.link;
+        else await showAlert('접수증 업로드 실패: ' + result.error);
+        showView();
+      });
     }
 
     function showEdit() {
@@ -627,7 +645,6 @@ async function renderListTab(container, params) {
       });
     }
 
-    modal.querySelector('#list-edit-btn').addEventListener('click', showEdit);
   }
 
   draw();
