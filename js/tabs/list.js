@@ -30,6 +30,64 @@ const LIST_EDIT_FIELDS = [
   ['수선비', 'number']
 ];
 
+// '롯데 2층' → ['롯데', '2층'] (층이 없으면 '-')
+function splitStoreFloor_(location) {
+  const text = String(location || '').trim();
+  const m = text.match(/^(.*?)\s*(B?\d+\s*(?:층|F))$/i);
+  return m ? [m[1] || '-', m[2]] : [text || '-', '-'];
+}
+
+function loadSheetJs_() {
+  if (window.XLSX) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    script.onload = resolve;
+    script.onerror = () => reject(new Error('엑셀 기능을 불러오지 못했습니다. 네트워크를 확인해주세요.'));
+    document.head.appendChild(script);
+  });
+}
+
+// 시트 1 '요약': 백화점 → 브랜드 → 층수별 개수, 시트 2 '상세': 한 건씩
+async function downloadAsExcel_(items) {
+  if (!items.length) return showAlert('내려받을 항목이 없습니다.');
+  try { await loadSheetJs_(); } catch (err) { return showAlert(err.message); }
+
+  const rows = items.map((r) => {
+    const [store, floor] = splitStoreFloor_(r.매장위치);
+    return {
+      회원카드: r.회원카드 || '', 브랜드: r.브랜드 || '', 바코드: r.바코드번호 || '', 품목: r.품목 || '',
+      백화점: store, 층수: floor, '손상 부위': r.손상부위 || '', 특이사항: r.요청건관련메모 || ''
+    };
+  });
+
+  const counts = new Map();
+  rows.forEach((r) => {
+    const key = JSON.stringify([r.백화점, r.브랜드, r.층수]);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  });
+  const keys = [...counts.keys()].map((k) => JSON.parse(k))
+    .sort((a, b) => a[0].localeCompare(b[0], 'ko') || a[1].localeCompare(b[1], 'ko'));
+  const summary = [['백화점', '브랜드', '층수', '개수']];
+  keys.forEach((k, i) => {
+    const sameStore = i > 0 && keys[i - 1][0] === k[0];
+    summary.push([sameStore ? '' : k[0], k[1], k[2], counts.get(JSON.stringify(k))]);
+  });
+  summary.push(['총합계', '', '', rows.length]);
+
+  const summarySheet = XLSX.utils.aoa_to_sheet(summary);
+  summarySheet['!cols'] = [{ wch: 30 }, { wch: 28 }, { wch: 8 }, { wch: 8 }];
+  const detailSheet = XLSX.utils.json_to_sheet(rows);
+  detailSheet['!cols'] = [{ wch: 14 }, { wch: 24 }, { wch: 24 }, { wch: 14 }, { wch: 26 }, { wch: 8 }, { wch: 50 }, { wch: 40 }];
+  detailSheet['!autofilter'] = { ref: detailSheet['!ref'] };
+
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, summarySheet, '요약');
+  XLSX.utils.book_append_sheet(book, detailSheet, '상세');
+  const today = new Date().toLocaleDateString('sv-SE').replace(/-/g, '');
+  XLSX.writeFile(book, `${today}_브랜드 AS 접수 내역.xlsx`);
+}
+
 function ensureStatusPortal_() {
   let portal = document.getElementById('status-dropdown-portal');
   if (!portal) {
@@ -68,6 +126,7 @@ async function renderListTab(container, params) {
   let selectedIds = new Set();
   let openMonths = null; // 펼쳐진 달 (처음엔 이번 달만, 없으면 가장 최근 달)
   let shellReady = false; // 검색창을 포함한 뼈대를 만들었는지
+  let filteredItems = []; // 지금 필터·검색에 걸린 전체 (접힌 달 포함) — 엑셀 다운로드용
 
   let specialFilter = null;
   let specialLabel = '';
@@ -91,6 +150,7 @@ async function renderListTab(container, params) {
       const fields = ['회원카드', '회원연락처', '바코드번호', '품번', '브랜드'];
       items = items.filter((r) => fields.some((f) => String(r[f] || '').toLowerCase().includes(q)));
     }
+    filteredItems = items;
 
     // 열 머리를 누르면 그 열 기준으로 정렬 (달 묶음 안에서)
     items = items.slice().sort((a, b) => {
@@ -210,7 +270,7 @@ async function renderListTab(container, params) {
       shellReady = true;
     }
     container.querySelector('#list-top').innerHTML = `
-      <div id="list-tab-bar">${filterButtons}</div>
+      <div id="list-tab-bar">${filterButtons}<button type="button" class="list-tab" id="excel-download-btn" style="margin-left:auto">엑셀 다운로드 (${selectedIds.size || items.length}건)</button></div>
       ${specialBanner}
     `;
     container.querySelector('#list-body').innerHTML = `
@@ -250,7 +310,13 @@ async function renderListTab(container, params) {
       });
     }
 
-    container.querySelectorAll('#list-tab-bar button').forEach((btn) => {
+    container.querySelector('#excel-download-btn').addEventListener('click', () => {
+      // 선택한 건이 있으면 그것만, 없으면 지금 목록에 걸린 전체
+      const picked = selectedIds.size ? listResult.items.filter((r) => selectedIds.has(r.id)) : filteredItems;
+      downloadAsExcel_(picked);
+    });
+
+    container.querySelectorAll('#list-tab-bar button[data-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         currentFilter = btn.dataset.filter;
         draw();
